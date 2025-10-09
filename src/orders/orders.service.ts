@@ -1,4 +1,10 @@
-import { HttpStatus, Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import {
+  HttpStatus,
+  Inject,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { CreateOrderDto } from './dto/create-order.dto';
 import { Prisma, PrismaClient } from 'generated/prisma';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
@@ -7,19 +13,21 @@ import { ChangeOrderStatusDto, OrderPaginationDto } from './dto';
 import { firstValueFrom } from 'rxjs';
 import { ProductResponse } from './interfaces/product-response.interface';
 import { NATS_SERVICE } from 'src/config/services';
+import { OrderWithProducts } from './interfaces/order-with-products.interface';
+import { PaidOrderDto } from './dto/paid-order.dto';
 
 @Injectable()
 export class OrdersService extends PrismaClient implements OnModuleInit {
-  constructor(
-    @Inject(NATS_SERVICE) private readonly clientProduct: ClientProxy,
-  ) {
+  private logger = new Logger('order-service');
+
+  constructor(@Inject(NATS_SERVICE) private readonly client: ClientProxy) {
     super();
   }
 
   async onModuleInit() {
     await this.$connect();
   }
-  async create(createOrderDto: CreateOrderDto) {
+  async create(createOrderDto: CreateOrderDto): Promise<OrderWithProducts> {
     // return this.order.create({
     //   data: createOrderDto,
     // });
@@ -27,7 +35,7 @@ export class OrdersService extends PrismaClient implements OnModuleInit {
     const ids = createOrderDto.items.map((item) => item.productId);
     try {
       const products: ProductResponse[] = await firstValueFrom(
-        this.clientProduct.send({ cmd: 'validate_product' }, ids),
+        this.client.send({ cmd: 'validate_product' }, ids),
       );
 
       if (!products)
@@ -54,8 +62,8 @@ export class OrdersService extends PrismaClient implements OnModuleInit {
 
       const order = await this.order.create({
         data: {
-          totalAmount,
-          totalItems,
+          totalAmount: totalAmount,
+          totalItems: totalItems,
           orderItem: {
             createMany: {
               data: createOrderDto.items.map((orderItem) => ({
@@ -69,11 +77,23 @@ export class OrdersService extends PrismaClient implements OnModuleInit {
           },
         },
         include: {
-          orderItem: true,
+          orderItem: {
+            select: {
+              price: true,
+              quantity: true,
+              productId: true,
+            },
+          },
         },
       });
 
-      return order;
+      return {
+        ...order,
+        orderItem: order.orderItem.map((item) => ({
+          ...item,
+          name: products.find((product) => product.id === item.productId)!.name,
+        })),
+      };
     } catch (error) {
       throw new RpcException(error);
     }
@@ -120,7 +140,7 @@ export class OrdersService extends PrismaClient implements OnModuleInit {
 
     try {
       const products: ProductResponse[] = await firstValueFrom(
-        this.clientProduct.send({ cmd: 'validate_product' }, productsId),
+        this.client.send({ cmd: 'validate_product' }, productsId),
       );
 
       return {
@@ -145,6 +165,46 @@ export class OrdersService extends PrismaClient implements OnModuleInit {
     });
 
     if (!order) throw new RpcException({ status: 400, message: `Bad request` });
+    return order;
+  }
+
+  async createPaymentSession(order: OrderWithProducts) {
+    const paymentSession: unknown = await firstValueFrom(
+      this.client.send('create.payment.session', {
+        orderId: order.id,
+        currency: 'usd',
+        items: order.orderItem.map((item) => ({
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+        })),
+      }),
+    );
+
+    return paymentSession;
+  }
+
+  async paidOrder(paidOrderDto: PaidOrderDto) {
+    this.logger.log('Order Paid');
+    this.logger.log(paidOrderDto);
+
+    const order = await this.order.update({
+      where: {
+        id: paidOrderDto.orderId,
+      },
+      data: {
+        status: 'PAID',
+        paid: true,
+        paidAt: new Date(Date.now()),
+        stripeChargeId: paidOrderDto.stripePaymentId,
+        OrderReceipt: {
+          create: {
+            receiptUrl: paidOrderDto.receiptUrl,
+          },
+        },
+      },
+    });
+
     return order;
   }
 }
