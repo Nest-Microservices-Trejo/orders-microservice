@@ -1,7 +1,8 @@
 import { IsEnum, IsOptional } from 'class-validator';
-import { PaginationDto } from 'src/common/dto';
+
 import { OrderStatusList } from '../enum/order.enum';
-import { OrderStatus } from 'generated/prisma';
+import { OrderStatus } from '@prisma/client';
+import { PaginationDto } from '../../common/dto';
 
 export class OrderPaginationDto extends PaginationDto {
   @IsOptional()

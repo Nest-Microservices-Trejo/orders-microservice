@@ -6,13 +6,13 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { CreateOrderDto } from './dto/create-order.dto';
-import { Prisma, PrismaClient } from 'generated/prisma';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { ClientProxy, RpcException } from '@nestjs/microservices';
 import { ChangeOrderStatusDto, OrderPaginationDto } from './dto';
 
 import { firstValueFrom } from 'rxjs';
 import { ProductResponse } from './interfaces/product-response.interface';
-import { NATS_SERVICE } from 'src/config/services';
+import { NATS_SERVICE } from '../config/services';
 import { OrderWithProducts } from './interfaces/order-with-products.interface';
 import { PaidOrderDto } from './dto/paid-order.dto';
 
